@@ -29,6 +29,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.vision.digitalink.DigitalInkRecognition
+import com.google.mlkit.vision.digitalink.DigitalInkRecognitionModel
+import com.google.mlkit.vision.digitalink.DigitalInkRecognitionModelIdentifier
+import com.google.mlkit.vision.digitalink.DigitalInkRecognizerOptions
+import com.google.mlkit.vision.digitalink.Ink
 import tw.edu.pu.csim.kai.s411403388.ui.theme.S411403388Theme
 
 private data class AnimalItem(
@@ -56,28 +65,33 @@ private data class AnimalItem(
     val resId: Int
 )
 
+private data class TimedPoint(
+    val offset: Offset,
+    val timeMillis: Long
+)
+
 private data class DrawStroke(
-    val points: List<Offset>,
+    val points: List<TimedPoint>,
     val color: Color = Color.Black,
     val strokeWidth: Float = 10f
 )
 
-private fun buildSmoothPath(points: List<Offset>): Path {
+private fun buildSmoothPath(points: List<TimedPoint>): Path {
     val path = Path()
     if (points.isEmpty()) return path
-    path.moveTo(points.first().x, points.first().y)
+    path.moveTo(points.first().offset.x, points.first().offset.y)
     if (points.size == 1) {
-        path.lineTo(points.first().x + 0.1f, points.first().y + 0.1f)
+        path.lineTo(points.first().offset.x + 0.1f, points.first().offset.y + 0.1f)
         return path
     }
     for (i in 1 until points.size) {
-        val prev = points[i - 1]
-        val curr = points[i]
+        val prev = points[i - 1].offset
+        val curr = points[i].offset
         val midX = (prev.x + curr.x) / 2f
         val midY = (prev.y + curr.y) / 2f
         path.quadraticTo(prev.x, prev.y, midX, midY)
     }
-    val last = points.last()
+    val last = points.last().offset
     path.lineTo(last.x, last.y)
     return path
 }
@@ -112,10 +126,60 @@ fun ExamScreen(modifier: Modifier = Modifier) {
     val selectedAnimal = animals[selectedIndex]
 
     var statusText by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
+    var isModelReady by remember { mutableStateOf(false) }
 
     val strokes = remember { mutableStateListOf<DrawStroke>() }
-    var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var currentPoints by remember { mutableStateOf<List<TimedPoint>>(emptyList()) }
     var drawRevision by remember { mutableStateOf(0) }
+
+    // 初始化 ML Kit 塗鴉辨識模型 (zxx-Zsym-x-autodraw)
+    val modelIdentifier = remember {
+        DigitalInkRecognitionModelIdentifier.fromLanguageTag("zxx-Zsym-x-autodraw")
+    }
+    val model = remember(modelIdentifier) {
+        modelIdentifier?.let { DigitalInkRecognitionModel.builder(it).build() }
+    }
+    val recognizer = remember(model) {
+        model?.let {
+            DigitalInkRecognition.getClient(
+                DigitalInkRecognizerOptions.builder(it).build()
+            )
+        }
+    }
+
+    LaunchedEffect(model) {
+        if (model == null) {
+            statusText = "找不到辨識模型"
+            return@LaunchedEffect
+        }
+        val remoteModelManager = RemoteModelManager.getInstance()
+        remoteModelManager.isModelDownloaded(model)
+            .addOnSuccessListener { downloaded ->
+                if (downloaded) {
+                    isModelReady = true
+                } else {
+                    statusText = "正在下載辨識模型..."
+                    val conditions = DownloadConditions.Builder().build()
+                    remoteModelManager.download(model, conditions)
+                        .addOnSuccessListener {
+                            isModelReady = true
+                            statusText = "請在畫布塗鴉，再按「辨識」"
+                        }
+                        .addOnFailureListener {
+                            statusText = "模型下載失敗"
+                        }
+                }
+            }
+            .addOnFailureListener {
+                statusText = "模型狀態檢查失敗"
+            }
+    }
+
+    DisposableEffect(recognizer) {
+        onDispose {
+            recognizer?.close()
+        }
+    }
 
     Row(
         modifier = modifier
@@ -124,7 +188,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 左側：標題、提示、可上下捲動並支援觸控點選的清單
+        // 左側：標題、題目提示、可上下捲動並點選的動物清單
         Column(
             modifier = Modifier
                 .weight(0.32f)
@@ -182,7 +246,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // 右側：辨識 / 清除按鈕、提示文字、塗鴉畫布
+        // 右側：辨識 / 清除按鈕、結果顯示文字、塗鴉畫布
         Column(
             modifier = Modifier
                 .weight(0.68f)
@@ -195,12 +259,46 @@ fun ExamScreen(modifier: Modifier = Modifier) {
             ) {
                 Button(
                     onClick = {
-                        val strokeCount = strokes.size + if (currentPoints.isNotEmpty()) 1 else 0
-                        statusText = if (strokeCount == 0) {
-                            "請在畫布塗鴉，再按「辨識」"
+                        val allStrokes = if (currentPoints.isNotEmpty()) {
+                            strokes + DrawStroke(currentPoints)
                         } else {
-                            "已收到 $strokeCount 筆畫（目標：${selectedAnimal.chineseName}）"
+                            strokes
                         }
+
+                        if (allStrokes.isEmpty()) {
+                            statusText = "請先塗鴉"
+                            return@Button
+                        }
+
+                        if (!isModelReady || recognizer == null) {
+                            statusText = "辨識模型尚未準備完成，請稍候"
+                            return@Button
+                        }
+
+                        // 將筆畫轉成 ML Kit 的 Ink 物件
+                        val inkBuilder = Ink.builder()
+                        allStrokes.forEach { stroke ->
+                            val strokeBuilder = Ink.Stroke.builder()
+                            stroke.points.forEach { pt ->
+                                strokeBuilder.addPoint(
+                                    Ink.Point.create(pt.offset.x, pt.offset.y, pt.timeMillis)
+                                )
+                            }
+                            inkBuilder.addStroke(strokeBuilder.build())
+                        }
+
+                        recognizer.recognize(inkBuilder.build())
+                            .addOnSuccessListener { result ->
+                                val predicted = result.candidates.firstOrNull()?.text ?: "unknown"
+                                statusText = if (predicted.equals(selectedAnimal.key, ignoreCase = true)) {
+                                    "辨識結果: $predicted，答對了！"
+                                } else {
+                                    "辨識結果: $predicted，與題目不符！"
+                                }
+                            }
+                            .addOnFailureListener { e ->
+                                statusText = "辨識失敗：${e.localizedMessage ?: "未知錯誤"}"
+                            }
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF5D5378),
@@ -245,12 +343,17 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
-                                currentPoints = listOf(offset)
+                                currentPoints = listOf(
+                                    TimedPoint(offset, System.currentTimeMillis())
+                                )
                                 drawRevision++
                             },
                             onDrag = { change, _ ->
                                 change.consume()
-                                currentPoints = currentPoints + change.position
+                                currentPoints = currentPoints + TimedPoint(
+                                    change.position,
+                                    System.currentTimeMillis()
+                                )
                                 drawRevision++
                             },
                             onDragEnd = {
@@ -267,7 +370,6 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                         )
                     }
             ) {
-                // 讀取 drawRevision 以確保筆畫增減與清除時穩定重繪
                 @Suppress("UNUSED_EXPRESSION")
                 drawRevision
 
