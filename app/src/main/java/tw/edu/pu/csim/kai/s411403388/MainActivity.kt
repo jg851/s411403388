@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,8 +59,28 @@ private data class AnimalItem(
 private data class DrawStroke(
     val points: List<Offset>,
     val color: Color = Color.Black,
-    val strokeWidth: Float = 8f
+    val strokeWidth: Float = 10f
 )
+
+private fun buildSmoothPath(points: List<Offset>): Path {
+    val path = Path()
+    if (points.isEmpty()) return path
+    path.moveTo(points.first().x, points.first().y)
+    if (points.size == 1) {
+        path.lineTo(points.first().x + 0.1f, points.first().y + 0.1f)
+        return path
+    }
+    for (i in 1 until points.size) {
+        val prev = points[i - 1]
+        val curr = points[i]
+        val midX = (prev.x + curr.x) / 2f
+        val midY = (prev.y + curr.y) / 2f
+        path.quadraticTo(prev.x, prev.y, midX, midY)
+    }
+    val last = points.last()
+    path.lineTo(last.x, last.y)
+    return path
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,6 +115,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
 
     val strokes = remember { mutableStateListOf<DrawStroke>() }
     var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var drawRevision by remember { mutableStateOf(0) }
 
     Row(
         modifier = modifier
@@ -102,7 +124,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 左側：標題、提示、目前選取動物指示、可上下捲動並支援觸控點選的清單
+        // 左側：標題、提示、可上下捲動並支援觸控點選的清單
         Column(
             modifier = Modifier
                 .weight(0.32f)
@@ -145,7 +167,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                             )
                             .clickable {
                                 selectedIndex = index
-                                statusText = "請畫出 ${animal.chineseName} (${animal.key})"
+                                statusText = "請在畫布塗鴉，再按「辨識」"
                             }
                             .padding(8.dp)
                     ) {
@@ -173,10 +195,11 @@ fun ExamScreen(modifier: Modifier = Modifier) {
             ) {
                 Button(
                     onClick = {
-                        statusText = if (strokes.isEmpty() && currentPoints.isEmpty()) {
-                            "畫布尚無筆畫，請先畫出 ${selectedAnimal.chineseName}"
+                        val strokeCount = strokes.size + if (currentPoints.isNotEmpty()) 1 else 0
+                        statusText = if (strokeCount == 0) {
+                            "請在畫布塗鴉，再按「辨識」"
                         } else {
-                            "辨識目標：${selectedAnimal.chineseName} (${selectedAnimal.key})"
+                            "已收到 $strokeCount 筆畫（目標：${selectedAnimal.chineseName}）"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -191,7 +214,8 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                     onClick = {
                         strokes.clear()
                         currentPoints = emptyList()
-                        statusText = "已清除，請畫出 ${selectedAnimal.chineseName} (${selectedAnimal.key})"
+                        drawRevision++
+                        statusText = "請在畫布塗鴉，再按「辨識」"
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF5D5378),
@@ -222,23 +246,31 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                         detectDragGestures(
                             onDragStart = { offset ->
                                 currentPoints = listOf(offset)
+                                drawRevision++
                             },
                             onDrag = { change, _ ->
                                 change.consume()
                                 currentPoints = currentPoints + change.position
+                                drawRevision++
                             },
                             onDragEnd = {
                                 if (currentPoints.isNotEmpty()) {
                                     strokes.add(DrawStroke(currentPoints))
                                 }
                                 currentPoints = emptyList()
+                                drawRevision++
                             },
                             onDragCancel = {
                                 currentPoints = emptyList()
+                                drawRevision++
                             }
                         )
                     }
             ) {
+                // 讀取 drawRevision 以確保筆畫增減與清除時穩定重繪
+                @Suppress("UNUSED_EXPRESSION")
+                drawRevision
+
                 val allStrokes = if (currentPoints.isNotEmpty()) {
                     strokes + DrawStroke(currentPoints)
                 } else {
@@ -246,24 +278,16 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                 }
 
                 allStrokes.forEach { stroke ->
-                    if (stroke.points.size >= 2) {
-                        for (i in 0 until stroke.points.lastIndex) {
-                            drawLine(
-                                color = stroke.color,
-                                start = stroke.points[i],
-                                end = stroke.points[i + 1],
-                                strokeWidth = stroke.strokeWidth,
-                                cap = StrokeCap.Round
-                            )
-                        }
-                    } else if (stroke.points.size == 1) {
-                        drawCircle(
-                            color = stroke.color,
-                            radius = stroke.strokeWidth / 2f,
-                            center = stroke.points.first(),
-                            style = Stroke(width = stroke.strokeWidth, join = StrokeJoin.Round)
+                    val path = buildSmoothPath(stroke.points)
+                    drawPath(
+                        path = path,
+                        color = stroke.color,
+                        style = Stroke(
+                            width = stroke.strokeWidth,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
                         )
-                    }
+                    )
                 }
             }
         }
