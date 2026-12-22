@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,7 +50,8 @@ import androidx.compose.ui.unit.sp
 import tw.edu.pu.csim.kai.s411403388.ui.theme.S411403388Theme
 
 private data class AnimalItem(
-    val name: String,
+    val key: String,
+    val chineseName: String,
     val resId: Int
 )
 
@@ -80,12 +81,15 @@ class MainActivity : ComponentActivity() {
 fun ExamScreen(modifier: Modifier = Modifier) {
     val animals = remember {
         listOf(
-            AnimalItem("fish", R.drawable.fish),
-            AnimalItem("sheep", R.drawable.sheep)
+            AnimalItem("fish", "幸福魚", R.drawable.fish),
+            AnimalItem("sheep", "喜樂羊", R.drawable.sheep),
+            AnimalItem("dove", "平安鴿", R.drawable.dove)
         )
     }
 
-    var selectedAnimal by remember { mutableStateOf<AnimalItem?>(null) }
+    var selectedIndex by remember { mutableStateOf(0) }
+    val selectedAnimal = animals[selectedIndex]
+
     var statusText by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
 
     val strokes = remember { mutableStateListOf<DrawStroke>() }
@@ -98,51 +102,60 @@ fun ExamScreen(modifier: Modifier = Modifier) {
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 左側：標題、提示、可上下捲動的動物清單
+        // 左側：標題、提示、目前選取動物指示、可上下捲動並支援觸控點選的清單
         Column(
             modifier = Modifier
                 .weight(0.32f)
                 .fillMaxHeight()
+                .background(Color.White)
+                .padding(8.dp)
         ) {
             Text(
                 text = "動物塗鴉 (魏仁楷)",
                 fontSize = 18.sp,
                 color = Color(0xFF1F1F1F)
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "上下捲動，點選動物",
-                fontSize = 15.sp,
-                color = Color(0xFF333333)
+                text = "請畫出 ${selectedAnimal.chineseName} (${selectedAnimal.key})",
+                fontSize = 16.sp,
+                color = Color(0xFF1D4ED8)
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.White),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                items(animals) { animal ->
-                    val isSelected = selectedAnimal == animal
-                    Image(
-                        painter = painterResource(id = animal.resId),
-                        contentDescription = animal.name,
-                        contentScale = ContentScale.Fit,
+                itemsIndexed(animals) { index, animal ->
+                    val isSelected = index == selectedIndex
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .size(165.dp)
+                            .fillMaxWidth()
+                            .background(
+                                color = if (isSelected) Color(0xFFEFF6FF) else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp)
+                            )
                             .border(
-                                width = if (isSelected) 3.dp else 0.dp,
-                                color = if (isSelected) Color(0xFF1D4ED8) else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp)
+                                width = if (isSelected) 3.dp else 1.dp,
+                                color = if (isSelected) Color(0xFF1D4ED8) else Color(0xFFE5E7EB),
+                                shape = RoundedCornerShape(10.dp)
                             )
                             .clickable {
-                                selectedAnimal = animal
-                                statusText = "已點選：${animal.name}"
+                                selectedIndex = index
+                                statusText = "請畫出 ${animal.chineseName} (${animal.key})"
                             }
-                            .padding(4.dp)
-                    )
+                            .padding(8.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = animal.resId),
+                            contentDescription = animal.chineseName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(160.dp)
+                        )
+                    }
                 }
             }
         }
@@ -161,9 +174,9 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                 Button(
                     onClick = {
                         statusText = if (strokes.isEmpty() && currentPoints.isEmpty()) {
-                            "畫布尚無筆畫，請先塗鴉"
+                            "畫布尚無筆畫，請先畫出 ${selectedAnimal.chineseName}"
                         } else {
-                            "辨識中（已選：${selectedAnimal?.name ?: "未指定"}）"
+                            "辨識目標：${selectedAnimal.chineseName} (${selectedAnimal.key})"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -178,7 +191,7 @@ fun ExamScreen(modifier: Modifier = Modifier) {
                     onClick = {
                         strokes.clear()
                         currentPoints = emptyList()
-                        statusText = "請在畫布塗鴉，再按「辨識」"
+                        statusText = "已清除，請畫出 ${selectedAnimal.chineseName} (${selectedAnimal.key})"
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF5D5378),
